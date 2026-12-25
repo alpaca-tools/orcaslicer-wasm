@@ -65,6 +65,8 @@ struct Job {
     std::vector<MeshInput> objects;
     bool validate = true;
     bool drop_to_bed = true;
+    // Orca's "Remove mixed temperature restriction" preference: a warning instead of an error.
+    bool mixed_temperatures = false;
     // Extra G-code placeholder variables { name: { type, value } } (engines that
     // run another slicer's profiles use them for variables they don't define).
     json placeholder_vars = json::object();
@@ -150,6 +152,7 @@ inline Job parse_job(const char* job_json, int job_len, const uint8_t* blob, int
     if (auto it = j.find("options"); it != j.end() && it->is_object()) {
         job.validate    = it->value("validate", true);
         job.drop_to_bed = it->value("dropToBed", true);
+        job.mixed_temperatures = it->value("mixedTemperatures", false);
         if (auto pv = it->find("placeholderVars"); pv != it->end() && pv->is_object())
             job.placeholder_vars = *pv;
         if (auto cg = it->find("customGcodes"); cg != it->end() && cg->is_array())

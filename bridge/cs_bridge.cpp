@@ -1030,6 +1030,7 @@ int slice_impl(const char* job_json, int job_len, const uint8_t* blob, int blob_
         throw cs::JobError("Nothing to slice: no object is fully inside the print volume.");
 
     if (job.validate) {
+        print.set_check_multi_filaments_compatibility(!job.mixed_temperatures);
         std::vector<StringObjectException> validate_warnings;
         StringObjectException err = print.validate(&validate_warnings);
         if (!err.string.empty()) throw cs::JobError(err.string);

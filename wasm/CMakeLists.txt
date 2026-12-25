@@ -240,6 +240,11 @@ if(ORCA_WASM_THREADS)
   target_compile_definitions(slicer PRIVATE CS_ENGINE_THREADS=1)
 endif()
 
+# dlmalloc has one global lock: with 8 threads the parallel steps took longer than with one.
+set(_malloc dlmalloc)
+if(ORCA_WASM_THREADS)
+  set(_malloc mimalloc)
+endif()
 set(_link
   # musl strtod goes through 128-bit soft-float long double; route it to fast_float.
   -Wl,--wrap=strtod -Wl,--wrap=strtof
@@ -248,7 +253,7 @@ set(_link
   -sMAXIMUM_MEMORY=4GB
   -sSTACK_SIZE=64MB
   -sABORTING_MALLOC=0
-  -sMALLOC=dlmalloc
+  -sMALLOC=${_malloc}
   -sMODULARIZE=1
   -sEXPORT_ES6=1
   -sEXPORT_NAME=OrcaModule
