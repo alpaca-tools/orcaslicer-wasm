@@ -5,14 +5,14 @@
 // use: a model that needs 0.7 GB with one thread ran into the 4 GB limit. This keeps dlmalloc's compact
 // heap and takes its lock once per batch: every thread holds at most 64 KB per size.
 //
-// Linked with --wrap=malloc,--wrap=free. Blocks are ordinary dlmalloc blocks, so realloc, calloc,
-// memalign and Emscripten's own code can go on using dlmalloc directly.
+// Emscripten's malloc and free are weak, so these replace them. Blocks are ordinary dlmalloc blocks:
+// realloc, calloc, memalign and Emscripten's own code go on using dlmalloc directly.
 #include <malloc.h>
 #include <stddef.h>
 #include <stdint.h>
 
-void* __real_malloc(size_t);
-void __real_free(void*);
+void* emscripten_builtin_malloc(size_t);
+void emscripten_builtin_free(void*);
 void** independent_comalloc(size_t, size_t*, void**);
 size_t bulk_free(void**, size_t);
 
@@ -49,9 +49,9 @@ static inline int list_of(size_t n)
     return 16 + 4 * ((int)top - 8) + (int)step - 1;
 }
 
-void* __wrap_malloc(size_t n)
+void* malloc(size_t n)
 {
-    if (n > LARGEST) return __real_malloc(n);
+    if (n > LARGEST) return emscripten_builtin_malloc(n);
     size_t size;
     const unsigned i = list_for(n, &size);
     Block* b = lists[i].first;
@@ -60,12 +60,12 @@ void* __wrap_malloc(size_t n)
         lists[i].count--;
         return b;
     }
-    if (size > 1024) return __real_malloc(size);
+    if (size > 1024) return emscripten_builtin_malloc(size);
     size_t sizes[BATCH];
     void* blocks[BATCH];
     const unsigned batch = size <= 256 ? BATCH : 8;
     for (unsigned k = 0; k < batch; k++) sizes[k] = size;
-    if (!independent_comalloc(batch, sizes, blocks)) return __real_malloc(size);
+    if (!independent_comalloc(batch, sizes, blocks)) return emscripten_builtin_malloc(size);
     for (unsigned k = batch - 1; k > 0; k--) {
         b = (Block*)blocks[k];
         b->next = lists[i].first;
@@ -90,12 +90,12 @@ static void give_back(unsigned i, uint32_t n)
     }
 }
 
-void __wrap_free(void* p)
+void free(void* p)
 {
     if (!p) return;
     const size_t n = malloc_usable_size(p);
     const int i = n <= LARGEST + 4096 ? list_of(n) : -1;
-    if (i < 0 || i >= LISTS) { __real_free(p); return; }
+    if (i < 0 || i >= LISTS) { emscripten_builtin_free(p); return; }
     ((Block*)p)->next = lists[i].first;
     lists[i].first = (Block*)p;
     if (++lists[i].count * n > HELD_BYTES && lists[i].count > 4) give_back((unsigned)i, lists[i].count / 2);
