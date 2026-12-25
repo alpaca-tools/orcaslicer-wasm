@@ -44,7 +44,7 @@ else
 fi
 
 # 2) Configure + build.
-emcmake cmake -S wasm -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_VARIANT="$VARIANT" -DORCA_WASM_THREADS="$THREADS" ${CMAKE_ARGS:-}
+emcmake cmake -S wasm -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_VARIANT="$VARIANT" -DORCA_WASM_THREADS="$THREADS"
 cmake --build "$BUILD_DIR" --target slicer -j"$NPROC"
 
 # 3) Schema + version sidecars.

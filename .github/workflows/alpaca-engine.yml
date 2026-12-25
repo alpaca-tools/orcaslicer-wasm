@@ -19,20 +19,18 @@ concurrency:
 
 jobs:
   engine:
-    name: Engine (${{ matrix.name }})
+    name: Engine (${{ matrix.variant }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: st, variant: st, threads: '0', build: build-wasm, prefix: install, deps: all, args: '-DORCA_WASM_NAMES=ON' }
-          - { name: mt, variant: mt, threads: '1', build: build-wasm-mt, prefix: install-mt, deps: all-mt, args: '-DORCA_WASM_NAMES=ON' }
-          - { name: mi, variant: mt, threads: '1', build: build-wasm-mt, prefix: install-mt, deps: all-mt, args: '-DORCA_WASM_MALLOC=mimalloc' }
+          - { variant: st, threads: '0', build: build-wasm, prefix: install, deps: all }
+          - { variant: mt, threads: '1', build: build-wasm-mt, prefix: install-mt, deps: all-mt }
     env:
       WASM_THREADS: ${{ matrix.threads }}
       NPROC: '4'
-      CMAKE_ARGS: ${{ matrix.args }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,7 +70,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: toolchain/ccache-cache
-          key: ccache-${{ matrix.variant }}-${{ runner.os }}-${{ github.run_id }}-${{ matrix.name }}
+          key: ccache-${{ matrix.variant }}-${{ runner.os }}-${{ github.run_id }}
           restore-keys: ccache-${{ matrix.variant }}-${{ runner.os }}-
 
       - name: Build engine
@@ -96,7 +94,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
-          name: engine-${{ matrix.name }}
+          name: engine-${{ matrix.variant }}
           path: out/
           retention-days: 30
 

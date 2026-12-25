@@ -241,7 +241,8 @@ if(ORCA_WASM_THREADS)
 endif()
 
 # dlmalloc has one global lock: with 8 threads the parallel steps took longer than with one. A cache of
-# free blocks per thread takes most calls off it. (mimalloc is as fast, but needs five times the memory.)
+# free blocks per thread takes most calls off it. (mimalloc is as fast, but took
+# four times the memory, and ran out of it on large models.)
 set(ORCA_WASM_MALLOC dlmalloc CACHE STRING "Emscripten's allocator")
 set(_link
   # musl strtod goes through 128-bit soft-float long double; route it to fast_float.
@@ -295,8 +296,6 @@ if(ORCA_WASM_THREADS)
   if(ORCA_WASM_MALLOC STREQUAL "dlmalloc")
     target_sources(slicer PRIVATE ${CMAKE_CURRENT_LIST_DIR}/stubs/thread_cache.c)
     target_compile_definitions(slicer PRIVATE CS_THREAD_CACHE=1)
-  else()
-    string(APPEND _exports ",'_mi_option_set','_mi_collect'")
   endif()
 endif()
 list(APPEND _link "-sINCOMING_MODULE_JS_API=[${_incoming}]" "-sEXPORTED_FUNCTIONS=[${_exports}]")

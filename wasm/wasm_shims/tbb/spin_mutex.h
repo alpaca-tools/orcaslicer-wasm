@@ -22,7 +22,7 @@ public:
     class scoped_lock {
     public:
         scoped_lock() : m_mutex(nullptr) {}
-        explicit scoped_lock(spin_mutex& mutex) { acquire(mutex); }
+        explicit scoped_lock(spin_mutex& mutex) : m_mutex(nullptr) { acquire(mutex); }
         scoped_lock(const scoped_lock&) = delete;
         scoped_lock& operator=(const scoped_lock&) = delete;
         ~scoped_lock() { release(); }
