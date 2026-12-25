@@ -1157,6 +1157,23 @@ std::string describe_impl()
 
 } // namespace
 
+#ifdef CS_ENGINE_THREADS
+#ifdef CS_THREAD_CACHE
+extern "C" void cs_thread_cache_flush(void);
+#else
+static void cs_thread_cache_flush() {}
+#endif
+
+// Runs `f` in an arena as wide as the thread budget. The default arena is as wide as the computer has
+// cores, whatever global_control allows, and Orca's thread-pool warm-up waits for that many threads:
+// with fewer in the budget (more than 16 cores, or Module.csThreads) every slice hung there.
+template<class F> static int in_engine_arena(F&& f)
+{
+    tbb::task_arena arena(engine_threads());
+    return arena.execute(std::forward<F>(f));
+}
+#endif
+
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE const char* cs_version(void)
@@ -1233,8 +1250,11 @@ struct SliceStart {
 static void* slice_thread_main(void* p)
 {
     std::unique_ptr<SliceStart> a(static_cast<SliceStart*>(p));
-    const int rc = cs_slice(a->job, a->job_len, a->blob, a->blob_len,
-                            a->out_gcode, a->out_gcode_len, a->out_report, a->out_report_len);
+    const int rc = in_engine_arena([&] {
+        return cs_slice(a->job, a->job_len, a->blob, a->blob_len,
+                        a->out_gcode, a->out_gcode_len, a->out_report, a->out_report_len);
+    });
+    cs_thread_cache_flush();
     __atomic_store_n(&a->state[1], rc, __ATOMIC_SEQ_CST);
     __atomic_store_n(&a->state[0], 1, __ATOMIC_SEQ_CST);
     emscripten_futex_wake(&a->state[0], INT_MAX);
@@ -3528,7 +3548,10 @@ struct ToolStart {
 static void* tool_thread_main(void* p)
 {
     std::unique_ptr<ToolStart> a(static_cast<ToolStart*>(p));
-    const int rc = cs_tool(a->job, a->job_len, a->blob, a->blob_len, a->out_json, a->out_json_len, a->out_blob, a->out_blob_len);
+    const int rc = in_engine_arena([&] {
+        return cs_tool(a->job, a->job_len, a->blob, a->blob_len, a->out_json, a->out_json_len, a->out_blob, a->out_blob_len);
+    });
+    cs_thread_cache_flush();
     __atomic_store_n(&a->state[1], rc, __ATOMIC_SEQ_CST);
     __atomic_store_n(&a->state[0], 1, __ATOMIC_SEQ_CST);
     emscripten_futex_wake(&a->state[0], INT_MAX);

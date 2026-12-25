@@ -240,11 +240,9 @@ if(ORCA_WASM_THREADS)
   target_compile_definitions(slicer PRIVATE CS_ENGINE_THREADS=1)
 endif()
 
-# dlmalloc has one global lock: with 8 threads the parallel steps took longer than with one.
-set(_malloc dlmalloc)
-if(ORCA_WASM_THREADS)
-  set(_malloc mimalloc)
-endif()
+# dlmalloc has one global lock: with 8 threads the parallel steps took longer than with one. A cache of
+# free blocks per thread takes most calls off it. (mimalloc is as fast, but needs five times the memory.)
+set(ORCA_WASM_MALLOC dlmalloc CACHE STRING "Emscripten's allocator")
 set(_link
   # musl strtod goes through 128-bit soft-float long double; route it to fast_float.
   -Wl,--wrap=strtod -Wl,--wrap=strtof
@@ -253,7 +251,7 @@ set(_link
   -sMAXIMUM_MEMORY=4GB
   -sSTACK_SIZE=64MB
   -sABORTING_MALLOC=0
-  -sMALLOC=${_malloc}
+  -sMALLOC=${ORCA_WASM_MALLOC}
   -sMODULARIZE=1
   -sEXPORT_ES6=1
   -sEXPORT_NAME=OrcaModule
@@ -294,6 +292,13 @@ if(ORCA_WASM_THREADS)
   # host bundles/relocates it (Module.csThreads is read directly by mt_pre.js).
   string(APPEND _incoming ",'mainScriptUrlOrBlob'")
   string(APPEND _exports ",'_cs_slice_start','_cs_tool_start','_cs_thread_count'")
+  if(ORCA_WASM_MALLOC STREQUAL "dlmalloc")
+    target_sources(slicer PRIVATE ${CMAKE_CURRENT_LIST_DIR}/stubs/thread_cache.c)
+    target_compile_definitions(slicer PRIVATE CS_THREAD_CACHE=1)
+    list(APPEND _link -Wl,--wrap=malloc -Wl,--wrap=free)
+  else()
+    string(APPEND _exports ",'_mi_option_set','_mi_collect'")
+  endif()
 endif()
 list(APPEND _link "-sINCOMING_MODULE_JS_API=[${_incoming}]" "-sEXPORTED_FUNCTIONS=[${_exports}]")
 if(BUILD_VARIANT STREQUAL "debug")
