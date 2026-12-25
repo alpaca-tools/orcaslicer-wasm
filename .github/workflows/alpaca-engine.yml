@@ -1,0 +1,125 @@
+# Alpaca Slicer's engine build: the single-threaded and the pthreads variant of OrcaSlicer, tested in
+# Node, packed together with Orca's profiles. A tag `alpaca-*` publishes the files as a release, which
+# alpaca-slicer pins by SHA-256 in its engine.lock.json.
+name: Alpaca engine
+
+on:
+  push:
+    branches: [alpaca]
+    tags: ['alpaca-*']
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alpaca-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: Engine (${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: st, threads: '0', build: build-wasm, prefix: install, deps: all }
+          - { variant: mt, threads: '1', build: build-wasm-mt, prefix: install-mt, deps: all-mt }
+    env:
+      WASM_THREADS: ${{ matrix.threads }}
+      NPROC: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: System packages
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends build-essential m4 xz-utils unzip curl git python3 ccache
+
+      - name: Cache toolchain
+        id: tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchain/emsdk
+            toolchain/cmake
+            toolchain/tools
+          key: tools-${{ runner.os }}-${{ matrix.variant }}-${{ hashFiles('toolchain/bootstrap.sh') }}
+      - name: Bootstrap toolchain
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: bash toolchain/bootstrap.sh
+
+      - name: Cache dependencies
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchain/${{ matrix.prefix }}
+            toolchain/cgal-6.2.1
+            toolchain/cgal-6.1
+            toolchain/occt-headers-8.0.1
+          key: deps-${{ runner.os }}-${{ matrix.variant }}-${{ hashFiles('toolchain/build-deps.sh', 'toolchain/env.sh', 'toolchain/bootstrap.sh') }}
+      - name: Build dependencies
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: bash toolchain/build-deps.sh cgal && bash toolchain/build-deps.sh ${{ matrix.deps }}
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: toolchain/ccache-cache
+          key: ccache-${{ matrix.variant }}-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: ccache-${{ matrix.variant }}-${{ runner.os }}-
+
+      - name: Build engine
+        run: bash scripts/build-wasm.sh
+
+      - name: Test
+        run: |
+          node tests/cs-slice-test.mjs ${{ matrix.build }}
+          node tests/cs-tool-test.mjs ${{ matrix.build }}
+          node tests/cs-arrange-test.mjs ${{ matrix.build }}
+
+      - name: Collect
+        if: success() || failure()
+        run: |
+          mkdir -p out/${{ matrix.variant }}
+          for f in slicer.mjs slicer.wasm slicer.data schema.json version.json; do
+            [ -f ${{ matrix.build }}/$f ] && cp ${{ matrix.build }}/$f out/${{ matrix.variant }}/ || echo "no $f"
+          done
+          ls -l out/${{ matrix.variant }}
+          [ '${{ matrix.variant }}' = st ] && tar -C orca/resources -czf out/profiles.tar.gz profiles || true
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: engine-${{ matrix.variant }}
+          path: out/
+          retention-days: 30
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/alpaca-')
+    needs: engine
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+          merge-multiple: true
+      - name: Pack
+        run: |
+          mkdir dist
+          tar -C in -czf dist/engine-st.tar.gz st
+          tar -C in -czf dist/engine-mt.tar.gz mt
+          cp in/profiles.tar.gz dist/
+          (cd dist && sha256sum *.tar.gz | tee SHA256SUMS)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
+          --title "$GITHUB_REF_NAME"
+          --notes "OrcaSlicer compiled to WebAssembly for Alpaca Slicer, built from commit $GITHUB_SHA. AGPL-3.0-or-later; the source is this tag plus the OrcaSlicer tag named in scripts/build-wasm.sh."
