@@ -207,6 +207,10 @@ let schema;
      && schema.options.sparse_infill_pattern.enumValues.includes('gyroid') && schema.options.layer_height.scope === 'print'
      && schema.options.nozzle_diameter?.scope === 'machine' && schema.options.filament_type?.scope === 'filament',
      'schema: types/scopes/enums sane');
+  const level = (k) => schema.options[k]?.level;
+  ok(level('wall_loops') === 'part' && level('sparse_infill_density') === 'part' && level('layer_height') === 'object'
+     && level('enable_support') === 'object' && level('print_sequence') === undefined && level('nozzle_temperature') === undefined,
+     `schema: levels (${Object.keys(schema.options).filter((k) => level(k) === 'part').length} for parts, ${Object.keys(schema.options).filter((k) => level(k) === 'object').length} for objects)`);
   ok(schema.options.outer_wall_speed?.variant === 'print' && schema.options.filament_max_volumetric_speed?.variant === 'filament'
      && schema.options.slicing_pipeline_plugin?.pluginType === 'slicing-pipeline' && schema.options.slicing_pipeline_plugin.guiType === 'plugin_picker'
      && schema.options.filament_mixed_components?.type === 'strings' && schema.options.enable_mixed_color_sublayer?.type === 'bool',

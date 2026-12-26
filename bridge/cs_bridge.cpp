@@ -1156,6 +1156,16 @@ int slice_impl(const char* job_json, int job_len, const uint8_t* blob, int blob_
     return 0;
 }
 
+// The smallest thing that may have a value of its own: "part" (a volume), "object", or nullptr for
+// what holds for the whole print.
+const char* level_of(const std::string& key)
+{
+    auto keys = [](const ConfigBase& c) { const t_config_option_keys k = c.keys(); return std::set<std::string>(k.begin(), k.end()); };
+    static const std::set<std::string> region = keys(PrintRegionConfig::defaults());
+    static const std::set<std::string> object = keys(PrintObjectConfig::defaults());
+    return region.count(key) ? "part" : object.count(key) ? "object" : nullptr;
+}
+
 std::string scope_of(const std::string& key)
 {
     static const std::set<std::string> print(Preset::print_options().begin(), Preset::print_options().end());
@@ -1216,6 +1226,7 @@ std::string describe_impl()
         o["nullable"] = def.nullable;
         o["guiType"] = gui_type_name(def.gui_type);
         o["scope"] = scope_of(key);
+        if (const char* level = level_of(key)) o["level"] = level;
         if (!def.plugin_type.empty()) o["pluginType"] = def.plugin_type; // e.g. "slicing-pipeline"
         // Per-extruder-variant vectors (one element per print/printer/filament_extruder_variant entry).
         if (print_options_with_variant.count(key)) o["variant"] = "print";
