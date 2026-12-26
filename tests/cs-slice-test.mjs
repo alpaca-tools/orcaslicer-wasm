@@ -237,11 +237,13 @@ checkGcode('support + brim + gyroid (P1S)', await slice(mod, { ...bbl.config, en
   console.log(`   large mesh slice took ${((Date.now() - t) / 1000).toFixed(1)}s, heap ${(heap(mod).HEAPU8.byteLength / 1048576).toFixed(0)} MB`);
 }
 
-// An object that starts above the bed can't be printed. The error names it.
+// A tip on the bed leaves nothing to print in the first layer. The error names each such object.
 {
+  const tip = { positions: new Float32Array([0,0,0, -5,-5,10, 5,-5,10, 5,5,10, -5,5,10]),
+    indices: new Uint32Array([0,2,1, 0,3,2, 0,4,3, 0,1,4, 1,2,3, 1,3,4]) };
   const r = await slice(mod, bbl.config, [{ name: 'fine', ...box(10, 10, 4), transform: translate(60, 60, 0) },
-    { name: 'floating', ...box(10, 10, 4), transform: translate(120, 120, 3) }]);
-  ok(r.rc !== 0 && /^floating: .*empty first layer/.test(r.report?.error ?? ''), `floating object: ${r.report?.error}`);
+    { name: 'one', ...tip, transform: translate(120, 120, 0) }, { name: 'two', ...tip, transform: translate(160, 120, 0) }]);
+  ok(r.rc !== 0 && /^one: .*empty first layer.*\ntwo: .*empty first layer.*$/.test(r.report?.error ?? ''), `standing on a tip: ${r.report?.error}`);
 }
 
 // A Bambu printer moves along an arc without braking. Cut into lines, arcs would take about as long as the lines.
