@@ -1135,7 +1135,20 @@ int slice_impl(const char* job_json, int job_len, const uint8_t* blob, int blob_
     GCodeProcessorResult result;
     const std::string out_path = "/tmp/cs_output.gcode";
     ::unlink(out_path.c_str());
-    const std::string written = print.export_gcode(out_path, &result, nullptr);
+    std::string written;
+    try {
+        written = print.export_gcode(out_path, &result, nullptr);
+    } catch (const SlicingErrors& e) {
+        // Its own text is just "Errors". Say which objects can't be printed, and why.
+        std::string text;
+        for (const SlicingError& one : e.errors_) {
+            if (!text.empty()) text += "\n";
+            for (const PrintObject* object : print.objects())
+                if (object->id().id == one.objectId()) { text += object->model_object()->name + ": "; break; }
+            text += one.what();
+        }
+        throw cs::JobError(text.empty() ? std::string(e.what()) : text);
+    }
     hook_scope.finish(report);
     const double t2 = now_ms();
     if (result.gcode_check_result.error_code)

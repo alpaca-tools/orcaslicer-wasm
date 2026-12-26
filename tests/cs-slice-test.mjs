@@ -237,6 +237,13 @@ checkGcode('support + brim + gyroid (P1S)', await slice(mod, { ...bbl.config, en
   console.log(`   large mesh slice took ${((Date.now() - t) / 1000).toFixed(1)}s, heap ${(heap(mod).HEAPU8.byteLength / 1048576).toFixed(0)} MB`);
 }
 
+// An object that starts above the bed can't be printed. The error names it.
+{
+  const r = await slice(mod, bbl.config, [{ name: 'fine', ...box(10, 10, 4), transform: translate(60, 60, 0) },
+    { name: 'floating', ...box(10, 10, 4), transform: translate(120, 120, 3) }]);
+  ok(r.rc !== 0 && /^floating: .*empty first layer/.test(r.report?.error ?? ''), `floating object: ${r.report?.error}`);
+}
+
 // A Bambu printer moves along an arc without braking. Cut into lines, arcs would take about as long as the lines.
 {
   const seconds = async (arcs) => {
