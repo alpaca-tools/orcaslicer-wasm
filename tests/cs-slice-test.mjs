@@ -126,7 +126,8 @@ function packJob(config, objects, options = {}) {
   const blob = new Uint8Array(size);
   objects.forEach((o, n) => { blob.set(new Uint8Array(o.positions.buffer), lay[n].v); blob.set(new Uint8Array(o.indices.buffer), lay[n].i); });
   const job = { config, options, objects: objects.map((o, n) => ({ name: o.name ?? `obj${n}`, vertexOffset: lay[n].v, vertexCount: o.positions.length / 3,
-    indexOffset: lay[n].i, triangleCount: o.indices.length / 3, transform: o.transform ?? translate(0, 0, 0), config: o.config ?? {} })) };
+    indexOffset: lay[n].i, triangleCount: o.indices.length / 3, transform: o.transform ?? translate(0, 0, 0), config: o.config ?? {},
+    ...(o.paint ? { paint: o.paint } : {}) })) };
   return { json: enc.encode(JSON.stringify(job)), blob };
 }
 function put(mod, bytes) { const p = mod._malloc(Math.max(1, bytes.length)) >>> 0; heap(mod).HEAPU8.set(bytes, p); return p; }
@@ -391,6 +392,26 @@ for (let i = 0; i < 3; i++) {
     const v = r.report.stats?.usage, n = r.report.stats?.sliceInfo?.filamentChangeSequence?.length - 1;
     ok(v && n > 0 && !/^; CP TOOLCHANGE START/m.test(r.gcode) && near(v.seconds.change / n, u.seconds.change / u.changes, 0.35),
        `usage, ${what}: ${n} changes take ${v?.seconds.change.toFixed(0)} s, with marks ${(u.seconds.change / u.changes).toFixed(0)} s each`);
+  }
+  // A mirrored object takes its paint along, also where triangles are split: this code paints the piece of the
+  // top's first triangle at its second corner, (30, 0). Mirrored left to right it has to lie at (0, 0).
+  for (const [what, transform, x0] of [['as it is', translate(100, 100, 0), 115], ['mirrored', [-1,0,0,0, 0,1,0,0, 0,0,1,0, 130,100,0,1], 100]]) {
+    const r = await slice(mod, { ...two, enable_prime_tower: '0', flush_multiplier: ['1'], flush_volumes_matrix: ['0', '100', '100', '0'] },
+      [{ name: 'painted', ...box(30, 30, 2), transform, paint: { color: [[2, '8006']] } }]);
+    let tool = 0, x = 0, y = 0;
+    const at = { x: [Infinity, -Infinity], y: [Infinity, -Infinity] };
+    for (const line of r.gcode.split('\n')) {
+      const t = line.match(/^T(\d)\b/);
+      if (t) tool = +t[1];
+      const m = line.match(/^G1 ([^;]*)/)?.[1];
+      if (!m) continue;
+      const from = [x, y];
+      x = +(m.match(/X(-?[\d.]+)/)?.[1] ?? x); y = +(m.match(/Y(-?[\d.]+)/)?.[1] ?? y);
+      if (tool !== 1 || !/E\.?\d/.test(m) || x < 99 || x > 131 || y < 99 || y > 131) continue;
+      for (const [k, vs] of [['x', [from[0], x]], ['y', [from[1], y]]]) at[k] = [Math.min(at[k][0], ...vs), Math.max(at[k][1], ...vs)];
+    }
+    ok(r.rc === 0 && at.x[0] > x0 - 1 && at.x[1] < x0 + 16 && at.x[1] - at.x[0] > 10 && at.y[0] > 99 && at.y[1] < 116,
+       `paint on split triangles, ${what}: green at X ${at.x.map((v) => v.toFixed(1))} Y ${at.y.map((v) => v.toFixed(1))}`);
   }
   // H2D: the grouping puts each filament on its extruder.
   const h2dTwo = multiFilament(configFor('BBL', 'Bambu Lab H2D 0.4 nozzle', '0.20mm Standard @BBL H2D', 'Bambu PLA Basic @BBL H2D').config, ['#FF0000', '#00FF00']);

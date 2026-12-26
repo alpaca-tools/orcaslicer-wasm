@@ -259,8 +259,9 @@ json number_or_null(double v)
 // with one volume and one instance; the transform is baked into the mesh
 // and the object is re-centred so the instance carries the placement.
 // Mesh-local vertices → bed coordinates (column-major transform). The host
-// already flips the winding of mirrored transforms; an inside-out result is
-// still corrected below via the signed volume.
+// already flips the winding of mirrored transforms, except for painted meshes
+// (see add_painted); an inside-out result is still corrected below via the
+// signed volume.
 TriangleMesh bed_mesh(const std::vector<float>& positions, const std::vector<uint32_t>& indices, const double* T,
                       const std::string& name, std::vector<int>* tri_map = nullptr)
 {
@@ -333,23 +334,36 @@ ModelVolumeType volume_type(const std::string& t)
     return ModelVolumeType::MODEL_PART;
 }
 
+// A job volume with its paint. The codes of split triangles count on the order of their corners, which
+// turns around when a mirrored transform is baked into the mesh. So a painted mesh that is mirrored keeps
+// the winding it was painted with, and the volume mirrors it, as in a project of the desktop app.
+ModelVolume* add_painted(ModelObject* obj, const std::vector<float>& positions, const std::vector<uint32_t>& indices,
+                         const double* T, const std::string& name, const json& paint, ModelVolumeType type)
+{
+    const double det = T[0] * (T[5] * T[10] - T[9] * T[6]) - T[4] * (T[1] * T[10] - T[9] * T[2]) + T[8] * (T[1] * T[6] - T[5] * T[2]);
+    const bool mirrored = det < 0 && paint.is_object() && !paint.empty();
+    double M[16];
+    std::copy(T, T + 16, M);
+    if (mirrored) for (int c = 0; c < 16; c += 4) M[c] = -M[c];
+    std::vector<int> tri_map;
+    ModelVolume* vol = obj->add_volume(bed_mesh(positions, indices, M, name, &tri_map), type);
+    vol->name = name;
+    if (mirrored) vol->set_transformation(Transform3d(Geometry::scale_transform(Vec3d(-1., 1., 1.)) * vol->get_matrix()));
+    apply_paint(vol, paint, tri_map);
+    return vol;
+}
+
 void build_model(Model& model, const cs::Job& job, json& substitutions)
 {
     for (const cs::MeshInput& m : job.objects) {
         ModelObject* obj = model.add_object();
         obj->name = m.name;
         obj->input_file = m.name;
-        std::vector<int> tri_map;
-        ModelVolume* vol = obj->add_volume(bed_mesh(m.positions, m.indices, m.transform, m.name, &tri_map));
-        vol->name = m.name;
-        apply_paint(vol, m.paint, tri_map);
+        add_painted(obj, m.positions, m.indices, m.transform, m.name, m.paint, ModelVolumeType::MODEL_PART);
         // Extra volumes (Orca parts / negative parts / modifiers / support
         // blockers & enforcers), each with its own settings.
         for (const cs::VolumeInput& p : m.parts) {
-            std::vector<int> ptri_map;
-            ModelVolume* pv = obj->add_volume(bed_mesh(p.positions, p.indices, p.transform, p.name, &ptri_map), volume_type(p.type));
-            pv->name = p.name;
-            apply_paint(pv, p.paint, ptri_map);
+            ModelVolume* pv = add_painted(obj, p.positions, p.indices, p.transform, p.name, p.paint, volume_type(p.type));
             if (!p.config.empty()) {
                 DynamicPrintConfig vc;
                 load_config_json(vc, p.config, substitutions);
