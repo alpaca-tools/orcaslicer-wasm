@@ -407,7 +407,8 @@ for (let i = 0; i < 3; i++) {
       if (!m) continue;
       const from = [x, y];
       x = +(m.match(/X(-?[\d.]+)/)?.[1] ?? x); y = +(m.match(/Y(-?[\d.]+)/)?.[1] ?? y);
-      if (tool !== 1 || !/E\.?\d/.test(m) || x < 99 || x > 131 || y < 99 || y > 131) continue;
+      // The way back from the change of filament starts beside the object.
+      if (tool !== 1 || !/E\.?\d/.test(m) || [...from, x, y].some((v) => v < 100 || v > 130)) continue;
       for (const [k, vs] of [['x', [from[0], x]], ['y', [from[1], y]]]) at[k] = [Math.min(at[k][0], ...vs), Math.max(at[k][1], ...vs)];
     }
     ok(r.rc === 0 && at.x[0] > x0 - 1 && at.x[1] < x0 + 16 && at.x[1] - at.x[0] > 10 && at.y[0] > 99 && at.y[1] < 116,
