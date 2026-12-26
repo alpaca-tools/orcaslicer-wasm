@@ -58,12 +58,15 @@
 #include <boost/algorithm/string.hpp>
 #include <atomic>
 #include <cfloat>
+#include <climits>
+#include <cstring>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <memory>
 #include <mutex>
 #include <set>
+#include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __EMSCRIPTEN__
@@ -764,6 +767,58 @@ json collect_stats(const Print& print, const GCodeProcessorResult& result, const
     return st;
 }
 
+// What the time and the filament are spent on. Every move knows how long it takes, waits and filament swaps included.
+// A move counts once: as "change" between the marks around a filament change, else by its kind. "layers" splits the
+// same time by layer; the first one has the start sequence. Volumes are mm3 per filament; what is missing to the
+// filament's total went into the prime tower.
+json collect_usage(const GCodeProcessorResult& result, const char* gcode, size_t len)
+{
+    std::vector<std::pair<unsigned int, unsigned int>> changes; // first and last line, counted from 1 like gcode_id
+    const std::string_view begin_mark = "; CP TOOLCHANGE START", end_mark = "; CP TOOLCHANGE END";
+    unsigned int line = 1;
+    for (const char *p = gcode, *end = gcode + len; p < end; ++line) {
+        const char* eol = static_cast<const char*>(std::memchr(p, '\n', size_t(end - p)));
+        const std::string_view text(p, size_t((eol ? eol : end) - p));
+        if (text.compare(0, begin_mark.size(), begin_mark) == 0)
+            changes.emplace_back(line, UINT_MAX);
+        else if (!changes.empty() && text.compare(0, end_mark.size(), end_mark) == 0)
+            changes.back().second = line;
+        if (!eol) break;
+        p = eol + 1;
+    }
+
+    std::map<std::string, double> roles;
+    double travel = 0, retract = 0, change = 0, other = 0;
+    std::vector<double> layers;
+    size_t c = 0;
+    for (const GCodeProcessorResult::MoveVertex& m : result.moves) {
+        const double t = m.time[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)];
+        if (!(t > 0)) continue;
+        if (m.layer_id >= layers.size()) layers.resize(m.layer_id + 1, 0.0);
+        layers[m.layer_id] += t;
+        while (c < changes.size() && changes[c].second < m.gcode_id) ++c;
+        if (c < changes.size() && m.gcode_id >= changes[c].first) change += t;
+        else if (m.type == EMoveType::Extrude) roles[ExtrusionEntity::role_to_string(m.extrusion_role)] += t;
+        else if (m.type == EMoveType::Travel) travel += t;
+        else if (m.type == EMoveType::Retract || m.type == EMoveType::Unretract || m.type == EMoveType::Wipe) retract += t;
+        else other += t;
+    }
+
+    const auto& ps = result.print_statistics;
+    const auto volumes = [&](const std::map<size_t, double>& by_filament) {
+        json a = json::array();
+        for (size_t f = 0; f < result.filaments_count; ++f) {
+            auto it = by_filament.find(f);
+            a.push_back(it == by_filament.end() ? 0.0 : it->second);
+        }
+        return a;
+    };
+    return {{"seconds", {{"roles", roles}, {"travel", travel}, {"retract", retract}, {"change", change}, {"other", other}, {"layers", layers}}},
+            {"volumes", {{"model", volumes(ps.model_volumes_per_extruder)}, {"support", volumes(ps.support_volumes_per_extruder)},
+                         {"flushed", volumes(ps.flush_per_filament)}}},
+            {"changes", ps.total_filament_changes}};
+}
+
 // GCodeProcessorResult::ObjectMass as JSON: per layer id, what is printed up to it (finalize_object_masses), flat
 // [mass, volume, moment x y z, second x y z, cross xy xz yz] x layers; the boxes as [min x y z, max x y z].
 json mass_json(const GCodeProcessorResult::ObjectMass& m)
@@ -1076,6 +1131,7 @@ int slice_impl(const char* job_json, int job_len, const uint8_t* blob, int blob_
     report["stats"] = collect_stats(print, result, config);
     report["stats"]["sliceInfo"] = collect_slice_info(print, result);
     report["stats"]["mass"] = collect_mass(result);
+    report["stats"]["usage"] = collect_usage(result, reinterpret_cast<const char*>(buf), size_t(sz));
     report["timings"] = {{"processMs", t1 - t0}, {"exportMs", t2 - t1}};
     report["ok"] = true;
     *out_gcode = buf;

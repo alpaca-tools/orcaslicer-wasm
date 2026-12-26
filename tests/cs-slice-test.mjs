@@ -367,6 +367,18 @@ for (let i = 0; i < 3; i++) {
   ok(s2 && s2.layerFilaments.some((l) => l.filaments.join() === '0,1') && s2.filamentChangeSequence.length > 0
      && s2.firstLayerBBox.objects.some((o) => o.wipeTower && o.name === 'wipe_tower') && r2.report.stats.mass.objects.length === 2,
      `two filaments: layerFilaments ${JSON.stringify(s2?.layerFilaments)}, sequence ${s2?.filamentChangeSequence?.length} changes, boxes ${s2?.firstLayerBBox?.objects?.map((o) => o.name)}`);
+  // stats.usage: every second and every mm3 is counted once.
+  const u = r2.report.stats.usage, sum = (a) => a.reduce((x, y) => x + y, 0);
+  const secs = u && sum(Object.values(u.seconds.roles)) + u.seconds.travel + u.seconds.retract + u.seconds.change + u.seconds.other;
+  const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+  ok(u && near(secs, r2.report.stats.printTimeSec, 0.01) && near(sum(u.seconds.layers), secs, 0.001) && u.seconds.layers.length === r2.report.stats.layers,
+     `usage: ${secs?.toFixed(1)} s of ${r2.report.stats.printTimeSec.toFixed(1)} s, ${u?.seconds.layers.length} layers, ${JSON.stringify(u?.seconds.roles)}`);
+  const marks = r2.gcode.match(/^; CP TOOLCHANGE START/gm)?.length ?? 0;
+  ok(u && u.changes > 0 && u.changes === s2.filamentChangeSequence.length - 1 && u.seconds.change / u.changes > 20 && u.seconds.change < secs,
+     `usage: ${u?.changes} changes (${marks} marks) take ${u?.seconds.change.toFixed(0)} s`);
+  const cm3 = r2.report.stats.filamentCm3, spent = u && cm3.map((v, f) => v * 1000 - u.volumes.model[f] - u.volumes.support[f] - u.volumes.flushed[f]);
+  ok(u && u.volumes.model.length === 2 && u.volumes.model.every((v) => v > 500) && u.volumes.flushed.every((v) => v > 0) && spent.every((v) => v > -1),
+     `usage: mm3 ${JSON.stringify(u?.volumes)}, prime tower ${spent?.map((v) => v.toFixed(0))}`);
   // H2D: the grouping puts each filament on its extruder.
   const h2dTwo = multiFilament(configFor('BBL', 'Bambu Lab H2D 0.4 nozzle', '0.20mm Standard @BBL H2D', 'Bambu PLA Basic @BBL H2D').config, ['#FF0000', '#00FF00']);
   const r3 = await slice(mod, { ...h2dTwo, filament_map_mode: 'Manual', filament_map: ['1', '2'], enable_prime_tower: '0', flush_multiplier: ['1', '1'], flush_volumes_matrix: Array(8).fill('100') }, [
