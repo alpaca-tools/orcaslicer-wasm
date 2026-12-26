@@ -110,7 +110,7 @@ index 5d18f9e88..922fe40e1 100644
  
  }; // namespace Slic3r
 diff --git a/src/libslic3r/GCode/GCodeProcessor.cpp b/src/libslic3r/GCode/GCodeProcessor.cpp
-index 0157c8cdb..7a1b9e8af 100644
+index 0157c8c..4b2621f 100644
 --- a/src/libslic3r/GCode/GCodeProcessor.cpp
 +++ b/src/libslic3r/GCode/GCodeProcessor.cpp
 @@ -59,6 +59,9 @@
@@ -123,7 +123,68 @@ index 0157c8cdb..7a1b9e8af 100644
  #include <set>
  #include <sstream>
  #include <charconv>
-@@ -6887,22 +6890,69 @@ void GCodeProcessor::process_M205(const GCodeReader::GCodeLine& line)
+@@ -5439,6 +5442,13 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
+         if (!is_extrusion_only_move(delta_pos))
+             curr.enter_direction = curr.enter_direction / norm;
+         curr.exit_direction = curr.enter_direction;
++        // Alpaca: Bambu's firmware moves along an arc at one speed, and Bambu Studio's estimate knows that. The
++        // pieces of the arc must not brake for the corners between them.
++        if (m_arc_piece) {
++            curr.enter_direction = m_arc_piece->first ? m_arc_piece->enter_direction : prev.exit_direction;
++            if (m_arc_piece->last)
++                curr.exit_direction = m_arc_piece->exit_direction;
++        }
+         curr.jd_unit_vec = Vec4f(static_cast<float>(delta_pos[X]),
+                                  static_cast<float>(delta_pos[Y]),
+                                  static_cast<float>(delta_pos[Z]),
+@@ -5461,7 +5471,10 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
+ 
+         //BBS: limite the cruise according to centripetal acceleration
+         //Only need to handle when both prev and curr segment has movement in x-y plane
+-        if (m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
++        if (m_arc_piece)
++            curr.feedrate = std::min(curr.feedrate,
++                std::sqrt(get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) * m_arc_piece->radius));
++        else if (m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
+             (curr.enter_direction(0) != 0.0f || curr.enter_direction(1) != 0.0f)) {
+             Vec3f v1 = prev.exit_direction;
+             v1(2, 0) = 0.0f;
+@@ -6337,6 +6350,16 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
+         Vec3d curr_rel_arc_start = arc.relative_start();
+         size_t count = N_ARC_CORRECTION;
+ 
++        auto set_arc_piece = [this, &arc, clockwise](bool first, bool last) {
++            if (!s_IsBBLPrinter)
++                return;
++            auto direction = [clockwise](const Vec3d& r) {
++                const Vec2d d = Vec2d(-r.y(), r.x()).normalized() * (clockwise ? -1.0 : 1.0);
++                return Vec3f(float(d.x()), float(d.y()), 0.0f);
++            };
++            m_arc_piece = ArcPiece{ float(arc.start_radius()), first, last, direction(arc.relative_start()), direction(arc.relative_end()) };
++        };
++
+         for (size_t i = 1; i < segments; ++i) {
+             if (count-- == 0) {
+                 const double cos_Ti = ::cos(i * theta_per_segment);
+@@ -6358,6 +6381,7 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
+             arc_target[E] += extruder_per_segment;
+ 
+             m_start_position = m_end_position; // this is required because we are skipping the call to process_gcode_line()
++            set_arc_piece(i == 1, false);
+             internal_only_g1_line(adjust_target(arc_target, prev_target), z_per_segment != 0.0, (i == 1) ? feedrate : std::nullopt,
+                 extrusion, segments - i);
+             prev_target = arc_target;
+@@ -6365,7 +6389,9 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
+ 
+         // Ensure last segment arrives at target location.
+         m_start_position = m_end_position; // this is required because we are skipping the call to process_gcode_line()
++        set_arc_piece(segments == 1, true);
+         internal_only_g1_line(adjust_target(end_position, prev_target), arc.delta_z() != 0.0, (segments == 1) ? feedrate : std::nullopt, extrusion);
++        m_arc_piece.reset();
+     }
+ 
+     // Internal linearized arc segments inherit the arc's starting certainty.
+@@ -6887,22 +6913,69 @@ void GCodeProcessor::process_M205(const GCodeReader::GCodeLine& line)
      }
  }
  
@@ -199,6 +260,27 @@ index 0157c8cdb..7a1b9e8af 100644
      }
      // Klipper 0.13 converts ACCEL_TO_DECEL only when the line has no MINIMUM_CRUISE_RATIO, and later
      // releases ignore it, so a line carrying both (as Orca writes) is planned with the cruise ratio.
+diff --git a/src/libslic3r/GCode/GCodeProcessor.hpp b/src/libslic3r/GCode/GCodeProcessor.hpp
+index 8a53739..72e6668 100644
+--- a/src/libslic3r/GCode/GCodeProcessor.hpp
++++ b/src/libslic3r/GCode/GCodeProcessor.hpp
+@@ -1522,6 +1522,16 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
+ 
+         // Arc Move
+         void process_G2_G3(const GCodeReader::GCodeLine& line, bool clockwise);
++        // Alpaca: set while process_G1() gets the lines that an arc of a Bambu printer is cut into.
++        struct ArcPiece
++        {
++            float radius;
++            bool  first;
++            bool  last;
++            Vec3f enter_direction;
++            Vec3f exit_direction;
++        };
++        std::optional<ArcPiece> m_arc_piece;
+ 
+         void process_VG1(const GCodeReader::GCodeLine& line);
+ 
 diff --git a/src/libslic3r/GCode/Thumbnails.cpp b/src/libslic3r/GCode/Thumbnails.cpp
 index f29f1b704..b9d69b4dd 100644
 --- a/src/libslic3r/GCode/Thumbnails.cpp

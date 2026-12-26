@@ -138,6 +138,9 @@ BUILD_VARIANT=debug bash scripts/build-wasm.sh          # full -O1 -g2 SAFE_HEAP
   JPEG buffer was copied from the wrong pointer when `jpeg_mem_dest` reallocated.
 * `GCode/GCodeProcessor.cpp`: `SET_VELOCITY_LIMIT` parsed without `std::regex`
   (milliseconds per line under WebAssembly; dominated export on Klipper printers).
+  On Bambu printers an arc counts as one move at one speed, limited by its centripetal
+  acceleration, as in Bambu Studio. Upstream cuts it into lines and brakes at every corner,
+  which made prints with many arcs look up to 17 % longer.
 * `utils.cpp`: Boost.Log single-thread sink types; Boost.Locale NFC normalisation
   (a no-op without ICU) skipped.
 * Build gating only: `Format/STEP.hpp` (compiles without OCCT), `Platform.cpp`

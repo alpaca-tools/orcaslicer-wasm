@@ -237,6 +237,18 @@ checkGcode('support + brim + gyroid (P1S)', await slice(mod, { ...bbl.config, en
   console.log(`   large mesh slice took ${((Date.now() - t) / 1000).toFixed(1)}s, heap ${(heap(mod).HEAPU8.byteLength / 1048576).toFixed(0)} MB`);
 }
 
+// A Bambu printer moves along an arc without braking. Cut into lines, arcs would take about as long as the lines.
+{
+  const seconds = async (arcs) => {
+    const r = await slice(mod, { ...bbl.config, sparse_infill_pattern: 'gyroid', sparse_infill_density: '30%', enable_arc_fitting: arcs },
+      [{ ...box(60, 60, 4), transform: translate(98, 98, 0) }]);
+    const [, h, m, s] = r.gcode?.match(/^; model printing time: (?:(\d+)h )?(?:(\d+)m )?(\d+)s/m) ?? [];
+    return (h ?? 0) * 3600 + (m ?? 0) * 60 + Number(s);
+  };
+  const lines = await seconds('disabled'), arcs = await seconds('enabled');
+  ok(arcs > 0.7 * lines && arcs < 0.92 * lines, `gyroid with arcs takes ${arcs} s, without ${lines} s`);
+}
+
 // Back-to-back on one instance (the web app uses fresh instances, but the
 // engine must not rely on that for correctness).
 {
