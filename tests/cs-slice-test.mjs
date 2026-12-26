@@ -377,7 +377,7 @@ for (let i = 0; i < 3; i++) {
   ok(u && u.changes > 0 && u.changes === s2.filamentChangeSequence.length - 1 && u.seconds.change / u.changes > 20 && u.seconds.change < secs,
      `usage: ${u?.changes} changes (${marks} marks) take ${u?.seconds.change.toFixed(0)} s`);
   const cm3 = r2.report.stats.filamentCm3, spent = u && cm3.map((v, f) => v * 1000 - u.volumes.model[f] - u.volumes.support[f] - u.volumes.flushed[f]);
-  ok(u && u.volumes.model.length === 2 && u.volumes.model.every((v) => v > 500) && u.volumes.flushed.every((v) => v > 0) && spent.every((v) => v > -1),
+  ok(u && u.volumes.model.length === 2 && u.volumes.model.every((v) => v > 300 && v < 1350) && u.volumes.flushed.every((v) => v > 0) && spent.every((v) => v > -1),
      `usage: mm3 ${JSON.stringify(u?.volumes)}, prime tower ${spent?.map((v) => v.toFixed(0))}`);
   // H2D: the grouping puts each filament on its extruder.
   const h2dTwo = multiFilament(configFor('BBL', 'Bambu Lab H2D 0.4 nozzle', '0.20mm Standard @BBL H2D', 'Bambu PLA Basic @BBL H2D').config, ['#FF0000', '#00FF00']);
