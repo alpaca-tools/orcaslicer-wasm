@@ -379,6 +379,15 @@ for (let i = 0; i < 3; i++) {
   const cm3 = r2.report.stats.filamentCm3, spent = u && cm3.map((v, f) => v * 1000 - u.volumes.model[f] - u.volumes.support[f] - u.volumes.flushed[f]);
   ok(u && u.volumes.model.length === 2 && u.volumes.model.every((v) => v > 300 && v < 1350) && u.volumes.flushed.every((v) => v > 0) && spent.every((v) => v > -1),
      `usage: mm3 ${JSON.stringify(u?.volumes)}, prime tower ${spent?.map((v) => v.toFixed(0))}`);
+  // Without a prime tower nothing marks the changes, by layer as well as from one object to the next.
+  for (const [what, extra] of [['no tower', {}], ['by object', { print_sequence: 'by object' }]]) {
+    const r = await slice(mod, { ...two, enable_prime_tower: '0', flush_multiplier: ['1'], flush_volumes_matrix: ['0', '100', '100', '0'], ...extra }, [
+      { name: 'red', ...box(15, 15, 3), transform: translate(50, 110, 0) },
+      { name: 'green', ...box(15, 15, 3), transform: translate(190, 110, 0), config: { extruder: '2' } }]);
+    const v = r.report.stats?.usage, n = r.report.stats?.sliceInfo?.filamentChangeSequence?.length - 1;
+    ok(v && n > 0 && !/^; CP TOOLCHANGE START/m.test(r.gcode) && near(v.seconds.change / n, u.seconds.change / u.changes, 0.35),
+       `usage, ${what}: ${n} changes take ${v?.seconds.change.toFixed(0)} s, with marks ${(u.seconds.change / u.changes).toFixed(0)} s each`);
+  }
   // H2D: the grouping puts each filament on its extruder.
   const h2dTwo = multiFilament(configFor('BBL', 'Bambu Lab H2D 0.4 nozzle', '0.20mm Standard @BBL H2D', 'Bambu PLA Basic @BBL H2D').config, ['#FF0000', '#00FF00']);
   const r3 = await slice(mod, { ...h2dTwo, filament_map_mode: 'Manual', filament_map: ['1', '2'], enable_prime_tower: '0', flush_multiplier: ['1', '1'], flush_volumes_matrix: Array(8).fill('100') }, [

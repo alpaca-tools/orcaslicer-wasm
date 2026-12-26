@@ -768,9 +768,10 @@ json collect_stats(const Print& print, const GCodeProcessorResult& result, const
 }
 
 // What the time and the filament are spent on. Every move knows how long it takes, waits and filament swaps included.
-// A move counts once: as "change" between the marks around a filament change, else by its kind. "layers" splits the
-// same time by layer; the first one has the start sequence. Volumes are mm3 per filament; what is missing to the
-// filament's total went into the prime tower.
+// A move counts once: as "change" between the marks around a filament change, else by its kind. Only the prime tower
+// writes these marks; without it, a change is all between the last line in one filament and the first in the next.
+// "layers" splits the same time by layer; the first one has the start sequence. Volumes are mm3 per filament; what is
+// missing to the filament's total went into the prime tower.
 json collect_usage(const GCodeProcessorResult& result, const char* gcode, size_t len)
 {
     std::vector<std::pair<unsigned int, unsigned int>> changes; // first and last line, counted from 1 like gcode_id
@@ -787,17 +788,32 @@ json collect_usage(const GCodeProcessorResult& result, const char* gcode, size_t
         p = eol + 1;
     }
 
+    const auto& moves = result.moves;
+    std::vector<char> unmarked(moves.size(), 0);
+    size_t mark = 0, last = moves.size(); // the last printed line
+    for (size_t i = 0; i < moves.size(); ++i) {
+        const GCodeProcessorResult::MoveVertex& m = moves[i];
+        if (m.type != EMoveType::Extrude || m.extrusion_role == erNone || m.extrusion_role == erCustom) continue;
+        if (last < i && moves[last].extruder_id != m.extruder_id) {
+            while (mark < changes.size() && changes[mark].second < moves[last].gcode_id) ++mark;
+            if (mark == changes.size() || changes[mark].first > m.gcode_id)
+                std::fill(unmarked.begin() + last + 1, unmarked.begin() + i, 1);
+        }
+        last = i;
+    }
+
     std::map<std::string, double> roles;
     double travel = 0, retract = 0, change = 0, other = 0;
     std::vector<double> layers;
     size_t c = 0;
-    for (const GCodeProcessorResult::MoveVertex& m : result.moves) {
+    for (size_t i = 0; i < moves.size(); ++i) {
+        const GCodeProcessorResult::MoveVertex& m = moves[i];
         const double t = m.time[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)];
         if (!(t > 0)) continue;
         if (m.layer_id >= layers.size()) layers.resize(m.layer_id + 1, 0.0);
         layers[m.layer_id] += t;
         while (c < changes.size() && changes[c].second < m.gcode_id) ++c;
-        if (c < changes.size() && m.gcode_id >= changes[c].first) change += t;
+        if (unmarked[i] || (c < changes.size() && m.gcode_id >= changes[c].first)) change += t;
         else if (m.type == EMoveType::Extrude) roles[ExtrusionEntity::role_to_string(m.extrusion_role)] += t;
         else if (m.type == EMoveType::Travel) travel += t;
         else if (m.type == EMoveType::Retract || m.type == EMoveType::Unretract || m.type == EMoveType::Wipe) retract += t;
